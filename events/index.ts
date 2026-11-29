@@ -1,0 +1,104 @@
+import { Client, GatewayIntentBits, Collection, Events, REST, Routes, type ChatInputCommandInteraction, type SlashCommandBuilder } from "discord.js";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { connectToMongoDB } from "./mongodb";
+import { setupProxyEvent } from "./proxy.ts";
+import dotenv from "dotenv";
+import path from "node:path";
+import fs from "node:fs";
+dotenv.config({ path: "token.env" });
+const TOKEN = process.env.DISCORD_TOKEN;
+const clientId = process.env.clientId;
+if (!TOKEN) throw new Error("DISCORD_TOKEN is missing");
+if (!clientId) throw new Error("clientId is missing");
+
+const client = new Client({
+    intents: [
+        GatewayIntentBits.Guilds,
+        GatewayIntentBits.GuildMessages,
+        GatewayIntentBits.MessageContent
+    ]
+});
+
+await setupProxyEvent(client);
+
+type Command = {
+    data: SlashCommandBuilder;
+    execute: (interaction: ChatInputCommandInteraction) => Promise<void>;
+};
+const commands = new Collection<string, Command>();
+
+
+try {
+    client.once(Events.ClientReady, () => {
+        console.log("You successfully logged in to Discord as " + client.user?.tag + "!");
+    });
+} catch (error) {
+    console.error('Error occurred while setting up the client ready event:', error);
+}
+
+client.on(Events.InteractionCreate, async (interaction) => {
+    if (interaction.isAutocomplete()) {
+        if (interaction.commandName === 'autoproxy') {
+            const mongoClient = await connectToMongoDB();
+            if (!mongoClient) throw new Error("Failed to connect to MongoDB");
+
+            const db = mongoClient.db("plurally");
+            const system = await db.collection("systems").findOne({ userId: interaction.user.id });
+            if (!system) {
+                await interaction.respond([]);
+                return;
+            }
+            const focused = interaction.options.getFocused().toLowerCase();
+            const escaped = focused.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+            const members = await db.collection("members")
+                .find<{ name: string }>({
+                    systemID: system.systemID,
+                    name: { $regex: escaped, $options: "i" }
+                })
+                .limit(25)
+                .toArray();
+
+            await interaction.respond(
+                members.map(member => ({ name: member.name, value: member.name }))
+            );
+        }
+    }
+    if (!interaction.isChatInputCommand()) return;
+    commands.get(interaction.commandName)?.execute(interaction).catch((err) => {
+        console.error(err);
+        interaction.editReply({ content: 'There was an error while executing this command!' });
+    });
+});
+
+
+
+try {
+    const commandsPath = fileURLToPath(new URL("../commands/", import.meta.url));
+    const commandModules: Command[] = [];
+    for (const file of fs.readdirSync(commandsPath).filter(file => file.endsWith(".ts"))) {
+        const filePath = path.join(commandsPath, file);
+        const command = await import(pathToFileURL(filePath).href);
+        commands.set(command.data.name, command);
+        commandModules.push(command);
+    }
+
+    const rest = new REST().setToken(TOKEN);
+
+    await rest.put(Routes.applicationCommands(clientId), {
+        body: commandModules.map(command => command.data.toJSON())
+    });
+
+    (async () => {
+        try {
+            console.log(`Started refreshing ${commandModules.length} application (/) commands.`);
+            console.log(`Successfully reloaded ${commandModules.length} application (/) commands.`);
+        } catch (error) {
+            console.error(error);
+        }
+    })();
+} catch (err) {
+    console.log(err);
+}
+
+client.login(TOKEN);
