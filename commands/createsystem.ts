@@ -8,6 +8,16 @@ export const data = new SlashCommandBuilder()
         option.setName('name')
             .setDescription('The name of the system')
             .setRequired(true)
+    )
+    .addStringOption(option =>
+        option.setName('description')
+            .setDescription('The description of the system')
+            .setRequired(false)
+    )
+    .addAttachmentOption(option =>
+        option.setName('icon')
+            .setDescription('An icon for the system')
+            .setRequired(false)
     );
 
 export const execute = async (interaction: ChatInputCommandInteraction) => {
@@ -24,7 +34,7 @@ export const execute = async (interaction: ChatInputCommandInteraction) => {
         await usersCollection.insertOne({
             userId: interaction.user.id,
             systemID: interaction.user.id + interaction.options.getString('name'),
-            system: { name: interaction.options.getString('name'), createdAt: new Date() }
+            system: { name: interaction.options.getString('name'), description: interaction.options.getString('description'), icon: interaction.options.getAttachment('icon'), createdAt: new Date() }
         });
         await interaction.editReply({ content: 'Your system has been created with the name: ' + (interaction.options.getString('name')) + '!' });
     }
