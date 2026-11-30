@@ -10,7 +10,16 @@ export const data = new SlashCommandBuilder()
         option.setName('member')
             .setAutocomplete(true)
             .setDescription('The member you want to autoproxy as.')
-            .setRequired(true)
+            .setRequired(false)
+    )
+    .addStringOption(option =>
+        option.setName("toggle")
+            .setChoices(
+                { name: "Enable", value: "enable" },
+                { name: "Disable", value: "disable" }
+            )
+            .setDescription("Toggle the autoproxy status.")
+            .setRequired(false)
     );
 
 export const execute = async (interaction: ChatInputCommandInteraction) => {
@@ -25,16 +34,37 @@ export const execute = async (interaction: ChatInputCommandInteraction) => {
         return;
     }
     const membersCollection = mongoClient.db("plurally").collection("members");
-    const memberName = interaction.options.getString('member');
-    const member = system ? await membersCollection.findOne({ systemID: system.systemID, name: memberName }) : null;
+    const toggle = interaction.options.getString('toggle');
 
+    if (toggle === 'disable') {
+        await membersCollection.updateMany(
+            { systemID: system.systemID },
+            { $set: { autoproxy: false } }
+        );
+        await interaction.editReply({ content: 'Autoproxy has been disabled.' });
+        return;
+    }
+
+    if (toggle !== 'enable') {
+        await interaction.editReply({ content: 'Please choose Enable or Disable for the toggle option.' });
+        return;
+    }
+
+    const memberName = interaction.options.getString('member');
+    if (!memberName) {
+        await interaction.editReply({ content: 'Select a member to enable autoproxy.' });
+        return;
+    }
+
+    const member = await membersCollection.findOne({ systemID: system.systemID, name: memberName });
     if (!member) {
         await interaction.editReply({ content: `No member found with the name: ${memberName}` });
         return;
     }
-    await interaction.editReply({ content: `You are now autoproxying as: ${memberName}` });
+
     await membersCollection.updateOne(
         { _id: member._id },
         { $set: { autoproxy: true } }
     );
+    await interaction.editReply({ content: `You are now autoproxying as: ${memberName}` });
 }

@@ -38,31 +38,39 @@ try {
 
 client.on(Events.InteractionCreate, async (interaction) => {
     if (interaction.isAutocomplete()) {
-        if (interaction.commandName === 'autoproxy') {
+        if (interaction.commandName !== 'autoproxy') return;
+
+        let choices: { name: string; value: string }[] = [];
+        try {
             const mongoClient = await connectToMongoDB();
             if (!mongoClient) throw new Error("Failed to connect to MongoDB");
 
             const db = mongoClient.db("plurally");
             const system = await db.collection("systems").findOne({ userId: interaction.user.id });
-            if (!system) {
-                await interaction.respond([]);
-                return;
+            if (system) {
+                const focused = interaction.options.getFocused().toLowerCase();
+                const escaped = focused.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+                const members = await db.collection("members")
+                    .find<{ name: string }>({
+                        systemID: system.systemID,
+                        name: { $regex: escaped, $options: "i" }
+                    })
+                    .limit(25)
+                    .toArray();
+
+                choices = members.map(member => ({ name: member.name, value: member.name }));
             }
-            const focused = interaction.options.getFocused().toLowerCase();
-            const escaped = focused.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
-            const members = await db.collection("members")
-                .find<{ name: string }>({
-                    systemID: system.systemID,
-                    name: { $regex: escaped, $options: "i" }
-                })
-                .limit(25)
-                .toArray();
-
-            await interaction.respond(
-                members.map(member => ({ name: member.name, value: member.name }))
-            );
+        } catch (error) {
+            console.error('Failed to load autoproxy autocomplete options:', error);
         }
+
+        try {
+            await interaction.respond(choices);
+        } catch (error) {
+            console.error('Failed to respond to autoproxy autocomplete:', error);
+        }
+        return;
     }
     if (!interaction.isChatInputCommand()) return;
     commands.get(interaction.commandName)?.execute(interaction).catch((err) => {

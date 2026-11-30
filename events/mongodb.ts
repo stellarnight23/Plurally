@@ -3,7 +3,7 @@ import dotenv from 'dotenv';
 dotenv.config({ path: "token.env" });
 const db_password = process.env.DB_PASSWORD;
 if (!db_password) throw new Error("DB_PASSWORD is missing");
-const client = new MongoClient("mongodb+srv://tigoadriaanverra_db_user:" + db_password + "@plurally.vuv0j5u.mongodb.net/");
+const client = new MongoClient(`mongodb+srv://SchoolLaptop:${encodeURIComponent(db_password)}@plurally.vuv0j5u.mongodb.net/`);
 export async function connectToMongoDB() {
     try {
         await client.connect();
