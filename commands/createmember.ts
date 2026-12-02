@@ -5,9 +5,19 @@ export const data = new SlashCommandBuilder()
     .setName('createmember')
     .setDescription('Creates a new member in your system.')
     .addStringOption(option =>
-        option.setName('name')
-            .setDescription('The name of the member to create.')
+        option.setName('username')
+            .setDescription('The username of the member to create.')
             .setRequired(true)
+    )
+    .addStringOption(option =>
+        option.setName('displayname')
+            .setDescription('The display name of the member to create.')
+            .setRequired(false)
+    )
+    .addStringOption(option =>
+        option.setName('id')
+            .setDescription('The ID of the member to create. (optional, will be generated if not provided)')
+            .setRequired(false)
     )
     .addAttachmentOption(option =>
         option.setName('pfp')
@@ -36,9 +46,11 @@ export const execute = async (interaction: ChatInputCommandInteraction) => {
     if (!mongoClient) throw new Error("Failed to connect to MongoDB");
 
     const systemsCollection = mongoClient.db("plurally").collection("systems");
+    const alterID = `${interaction.user.id}-${interaction.options.getString('id') || interaction.options.getString('username')}`;
     const system = await systemsCollection.findOne({ userId: interaction.user.id });
     const usersCollection = mongoClient.db("plurally").collection("members");
-    const memberName = interaction.options.getString('name');
+    const memberusername = interaction.options.getString('username');
+    const memberDisplayname = interaction.options.getString('displayname');
     const avatarUrl = interaction.options.getAttachment('pfp')?.url;
     const pronouns = interaction.options.getString('pronouns');
     const proxytag1 = interaction.options.getString('proxytag1');
@@ -50,14 +62,15 @@ export const execute = async (interaction: ChatInputCommandInteraction) => {
     }
     await usersCollection.insertOne({
         systemID: system.systemID,
-        name: memberName,
+        alterID: alterID,
+        username: memberusername,
+        displayname: memberDisplayname,
         avatarUrl: avatarUrl,
         pronouns: pronouns,
         proxytag1: proxytag1,
         proxytag2: proxytag2,
-        createdAt: new Date()
     });
     await interaction.editReply({
-        content: `Added a new member with the name: "${memberName}" to your system!`
+        content: `Added a new member with the name: "${memberDisplayname}" to your system!`
     });
 }
