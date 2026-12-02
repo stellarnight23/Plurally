@@ -20,8 +20,13 @@ export const data = new SlashCommandBuilder()
             .setRequired(false)
     )
     .addStringOption(option =>
-        option.setName('proxytag')
+        option.setName('proxytag1')
             .setDescription('The proxy tag of the member to create. (prefix, e.g {prefix}text')
+            .setRequired(false)
+    )
+    .addStringOption(option =>
+        option.setName('proxytag2')
+            .setDescription('The proxy tag of the member to create. (suffix, e.g text{suffix})')
             .setRequired(false)
     );
 
@@ -36,7 +41,8 @@ export const execute = async (interaction: ChatInputCommandInteraction) => {
     const memberName = interaction.options.getString('name');
     const avatarUrl = interaction.options.getAttachment('pfp')?.url;
     const pronouns = interaction.options.getString('pronouns');
-    const proxytags = interaction.options.getString('proxytag');
+    const proxytag1 = interaction.options.getString('proxytag1');
+    const proxytag2 = interaction.options.getString('proxytag2');
 
     if (!system) {
         await interaction.editReply({ content: 'You do not have a system yet. Please create a system first.' });
@@ -47,7 +53,8 @@ export const execute = async (interaction: ChatInputCommandInteraction) => {
         name: memberName,
         avatarUrl: avatarUrl,
         pronouns: pronouns,
-        proxytags: proxytags,
+        proxytag1: proxytag1,
+        proxytag2: proxytag2,
         createdAt: new Date()
     });
     await interaction.editReply({

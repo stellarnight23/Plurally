@@ -38,7 +38,7 @@ try {
 
 client.on(Events.InteractionCreate, async (interaction) => {
     if (interaction.isAutocomplete()) {
-        if (interaction.commandName !== 'autoproxy') return;
+        if (interaction.commandName !== 'autoproxy' && interaction.commandName !== 'viewmember') return;
 
         let choices: { name: string; value: string }[] = [];
         try {

@@ -4,7 +4,8 @@ import { connectToMongoDB } from "./mongodb";
 type ProxyMember = {
     name: string;
     avatarUrl?: string;
-    proxytags?: string;
+    proxytag1?: string;
+    proxytag2?: string;
     autoproxy?: boolean;
 };
 
@@ -26,18 +27,23 @@ export async function setupProxyEvent(client: Client) {
                 .find<ProxyMember>({ systemID: system.systemID })
                 .toArray();
             const taggedMember = members.find(member =>
-                typeof member.proxytags === "string" &&
-                member.proxytags.length > 0 &&
-                message.content.startsWith(member.proxytags)
+                typeof member.proxytag1 === "string" &&
+                member.proxytag1.length > 0 &&
+                typeof member.proxytag2 === "string" &&
+                member.proxytag2.length > 0 &&
+                (message.content.startsWith(member.proxytag1) || message.content.endsWith(member.proxytag2))
             );
             const member = taggedMember ?? members.find(member => member.autoproxy === true);
             if (!member || !("createWebhook" in message.channel)) return;
 
-            const content = taggedMember && taggedMember.proxytags
-                ? message.content.slice(taggedMember.proxytags.length).trimStart()
+            const content = taggedMember &&
+                typeof taggedMember.proxytag1 === "string" &&
+                typeof taggedMember.proxytag2 === "string"
+                ? message.content.startsWith(taggedMember.proxytag1)
+                    ? message.content.slice(taggedMember.proxytag1.length).trimStart()
+                    : message.content.slice(0, -taggedMember.proxytag2.length).trimEnd()
                 : message.content;
             if (!content) return;
-
             const webhook = await message.channel.createWebhook({
                 name: member.name,
                 avatar: member.avatarUrl
@@ -48,6 +54,7 @@ export async function setupProxyEvent(client: Client) {
                 avatarURL: member.avatarUrl
             });
             await message.delete();
+            await webhook.delete();
         } catch (error) {
             console.error("Failed to proxy message:", error);
         }
