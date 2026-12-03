@@ -87,7 +87,8 @@ export const execute = async (interaction: ChatInputCommandInteraction) => {
                     proxytag1: alter.proxyTags[0]?.prefix,
                     proxytag2: alter.proxyTags[0]?.suffix,
                     importSource: bot,
-                    importedAlterId: alter.alterId
+                    importedAlterId: alter.alterId,
+                    autoproxy: false
                 }
             },
             upsert: true

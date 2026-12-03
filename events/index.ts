@@ -52,14 +52,14 @@ client.on(Events.InteractionCreate, async (interaction) => {
                 const escaped = focused.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
                 const members = await db.collection("members")
-                    .find<{ name: string }>({
+                    .find<{ username: string }>({
                         systemID: system.systemID,
-                        name: { $regex: escaped, $options: "i" }
+                        username: { $regex: escaped, $options: "i" }
                     })
                     .limit(25)
                     .toArray();
 
-                choices = members.map(member => ({ name: member.name, value: member.name }));
+                choices = members.map(member => ({ name: member.username, value: member.username }));
             }
         } catch (error) {
             console.error('Failed to load autoproxy autocomplete options:', error);
@@ -86,9 +86,20 @@ try {
     const commandModules: Command[] = [];
     for (const file of fs.readdirSync(commandsPath).filter(file => file.endsWith(".ts"))) {
         const filePath = path.join(commandsPath, file);
-        const command = await import(pathToFileURL(filePath).href);
-        commands.set(command.data.name, command);
-        commandModules.push(command);
+        const command: Partial<Command> = await import(pathToFileURL(filePath).href);
+        if (
+            !command.data ||
+            typeof command.data.name !== "string" ||
+            typeof command.data.toJSON !== "function" ||
+            typeof command.execute !== "function"
+        ) {
+            console.warn(`Skipping ${file}: expected exports "data" and "execute".`);
+            continue;
+        }
+
+        const validCommand: Command = { data: command.data, execute: command.execute };
+        commands.set(validCommand.data.name, validCommand);
+        commandModules.push(validCommand);
     }
 
     const rest = new REST().setToken(TOKEN);

@@ -27,10 +27,14 @@ export async function setupProxyEvent(client: Client) {
             const members = await db.collection("members")
                 .find<ProxyMember>({ systemID: system.systemID })
                 .toArray();
-            const taggedMember = members.find(member =>
-                Boolean(member.proxytag1 && message.content.startsWith(member.proxytag1)) ||
-                Boolean(member.proxytag2 && message.content.endsWith(member.proxytag2))
-            );
+            const taggedMember = members.find(member => {
+                const prefix = member.proxytag1 ?? "";
+                const suffix = member.proxytag2 ?? "";
+                if (prefix && suffix) {
+                    return message.content.startsWith(prefix) && message.content.endsWith(suffix);
+                }
+                return Boolean((prefix && message.content.startsWith(prefix)) || (suffix && message.content.endsWith(suffix)));
+            });
             const member = taggedMember ?? members.find(member => member.autoproxy === true);
             if (!member || !("createWebhook" in message.channel)) return;
 
