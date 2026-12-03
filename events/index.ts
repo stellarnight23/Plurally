@@ -2,12 +2,13 @@ import { Client, GatewayIntentBits, Collection, Events, REST, Routes, type ChatI
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { connectToMongoDB } from "./mongodb";
 import { setupProxyEvent } from "./proxy.ts";
+import { handleProxyTokenModal, restoreUserProxyBots } from "./userproxies";
 import dotenv from "dotenv";
 import path from "node:path";
 import fs from "node:fs";
 dotenv.config({ path: "token.env" });
 const TOKEN = process.env.DISCORD_TOKEN;
-const clientId = process.env.clientId;
+const clientId = process.env.clientID;
 if (!TOKEN) throw new Error("DISCORD_TOKEN is missing");
 if (!clientId) throw new Error("clientId is missing");
 
@@ -20,6 +21,7 @@ const client = new Client({
 });
 
 await setupProxyEvent(client);
+await restoreUserProxyBots();
 
 type Command = {
     data: SlashCommandBuilder;
@@ -37,8 +39,23 @@ try {
 }
 
 client.on(Events.InteractionCreate, async (interaction) => {
+    if (interaction.isModalSubmit() && interaction.customId.startsWith("createuserproxy:")) {
+        await handleProxyTokenModal(interaction);
+        return;
+    }
+
     if (interaction.isAutocomplete()) {
-        if (interaction.commandName !== 'autoproxy' && interaction.commandName !== 'viewmember') return;
+        if (
+            interaction.commandName !== 'autoproxy' &&
+            interaction.commandName !== 'viewmember' &&
+            interaction.commandName !== 'createuserproxy'&&
+            interaction.commandName !== 'editmember' &&
+            interaction.commandName !== 'deletemember'&&
+            interaction.commandName !== 'deletesystem' &&
+            interaction.commandName !== 'editsystem' &&
+            interaction.commandName !== 'viewsystem' &&
+            interaction.commandName !== 'deleteuserproxy'
+        ) return;
 
         let choices: { name: string; value: string }[] = [];
         try {
@@ -46,20 +63,53 @@ client.on(Events.InteractionCreate, async (interaction) => {
             if (!mongoClient) throw new Error("Failed to connect to MongoDB");
 
             const db = mongoClient.db("plurally");
-            const system = await db.collection("systems").findOne({ userId: interaction.user.id });
-            if (system) {
-                const focused = interaction.options.getFocused().toLowerCase();
-                const escaped = focused.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            const focused = interaction.options.getFocused(true);
+            const search = String(focused.value).toLowerCase();
 
-                const members = await db.collection("members")
-                    .find<{ username: string }>({
-                        systemID: system.systemID,
-                        username: { $regex: escaped, $options: "i" }
-                    })
-                    .limit(25)
+            if (interaction.commandName === "deleteuserproxy" && focused.name === "proxy") {
+                const proxies = await db.collection("userproxies")
+                    .find<{ botId: string; memberUsername: string }>({ ownerId: interaction.user.id })
                     .toArray();
+                choices = proxies
+                    .filter(proxy =>
+                        `${proxy.memberUsername} ${proxy.botId}`.toLowerCase().includes(search)
+                    )
+                    .slice(0, 25)
+                    .map(proxy => ({
+                        name: `${proxy.memberUsername} (${proxy.botId})`.slice(0, 100),
+                        value: proxy.botId
+                    }));
+            } else if (
+                focused.name === "system" &&
+                (interaction.commandName === "deletesystem" ||
+                    interaction.commandName === "editsystem" ||
+                    interaction.commandName === "viewsystem")
+            ) {
+                const system = await db.collection("systems").findOne<{
+                    systemID: string;
+                    system?: { name?: string };
+                }>({ userId: interaction.user.id });
+                const systemName = system?.system?.name;
 
-                choices = members.map(member => ({ name: member.username, value: member.username }));
+                if (systemName && systemName.toLowerCase().includes(search)) {
+                    choices = [{ name: systemName.slice(0, 100), value: interaction.user.id }];
+                }
+            } else {
+                const system = await db.collection("systems").findOne<{ systemID: string }>({
+                    userId: interaction.user.id
+                });
+                if (system) {
+                    const escapedSearch = search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+                    const members = await db.collection("members")
+                        .find<{ username: string }>({
+                            systemID: system.systemID,
+                            username: { $regex: escapedSearch, $options: "i" }
+                        })
+                        .limit(25)
+                        .toArray();
+
+                    choices = members.map(member => ({ name: member.username, value: member.username }));
+                }
             }
         } catch (error) {
             console.error('Failed to load autoproxy autocomplete options:', error);
@@ -103,21 +153,13 @@ try {
     }
 
     const rest = new REST().setToken(TOKEN);
-
+    console.log(`Refreshing ${commandModules.length} application (/) commands.`);
     await rest.put(Routes.applicationCommands(clientId), {
         body: commandModules.map(command => command.data.toJSON())
     });
-
-    (async () => {
-        try {
-            console.log(`Started refreshing ${commandModules.length} application (/) commands.`);
-            console.log(`Successfully reloaded ${commandModules.length} application (/) commands.`);
-        } catch (error) {
-            console.error(error);
-        }
-    })();
+    console.log(`Successfully reloaded ${commandModules.length} application (/) commands.`);
 } catch (err) {
-    console.log(err);
+    console.error("Failed to load or register application commands:", err);
 }
 
 client.login(TOKEN);
