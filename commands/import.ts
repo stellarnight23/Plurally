@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { SlashCommandBuilder, type ChatInputCommandInteraction } from "discord.js";
 import { connectToMongoDB } from "../events/mongodb";
+import { invalidateProxyCache } from "../events/proxy";
 import { possibleConverters } from "../importing/converters/index.ts";
 
 export const data = new SlashCommandBuilder()
@@ -97,6 +98,7 @@ export const execute = async (interaction: ChatInputCommandInteraction) => {
 
     if (memberOperations.length > 0) {
         await members.bulkWrite(memberOperations);
+        invalidateProxyCache(interaction.user.id);
     }
 
     await interaction.editReply(

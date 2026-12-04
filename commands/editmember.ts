@@ -1,5 +1,6 @@
 import {SlashCommandBuilder, type ChatInputCommandInteraction} from "discord.js";
 import {connectToMongoDB} from "../events/mongodb";
+import {invalidateProxyCache} from "../events/proxy";
 
 export const data = new SlashCommandBuilder()
     .setName("editmember")
@@ -12,17 +13,17 @@ export const data = new SlashCommandBuilder()
     )
     .addStringOption(option =>
         option.setName('username')
-            .setDescription('The username of the member to create.')
+            .setDescription('The new username for the member.')
             .setRequired(false)
     )
     .addStringOption(option =>
         option.setName('displayname')
-            .setDescription('The display name of the member to create.')
+            .setDescription('The new display name for the member.')
             .setRequired(false)
     )
     .addStringOption(option =>
         option.setName('id')
-            .setDescription('The ID of the member to create. (optional, will be generated if not provided)')
+            .setDescription('The member ID.')
             .setRequired(false)
     )
     .addAttachmentOption(option =>
@@ -52,22 +53,62 @@ export const data = new SlashCommandBuilder()
         if (!mongoClient) throw new Error("Failed to connect to MongoDB");
 
         const db = mongoClient.db("plurally");
-        const memberscollection = db.collection("members");
-        const member = await memberscollection.findOne({ userId: interaction.user.id });
-        if (!member) {
-            await interaction.editReply({ content: `No member found with this user.` });
+        const system = await db.collection("systems").findOne<{ systemID: string }>({
+            userId: interaction.user.id
+        });
+        if (!system) {
+            await interaction.editReply({ content: "You do not have a system yet." });
             return;
         }
-        const username = interaction.options.getString("username", true);
-        const displayname = interaction.options.getString("displayname", true);
-        const id = interaction.options.getString("id", true);
+
+        const memberName = interaction.options.getString("member", true);
+        const member = await db.collection("members").findOne({
+            systemID: system.systemID,
+            username: memberName
+        });
+        if (!member) {
+            await interaction.editReply({ content: `Member "${memberName}" not found in your system.` });
+            return;
+        }
+
+        const updates: {
+            username?: string;
+            displayname?: string;
+            alterID?: string;
+            avatarUrl?: string;
+            pronouns?: string;
+            proxytag1?: string;
+            proxytag2?: string;
+        } = {};
+        const username = interaction.options.getString("username");
+        const displayname = interaction.options.getString("displayname");
+        const id = interaction.options.getString("id");
         const pfp = interaction.options.getAttachment("pfp");
-        const pronouns = interaction.options.getString("pronouns", true);
-        const proxytag1 = interaction.options.getString("proxytag1", true);
-        const proxytag2 = interaction.options.getString("proxytag2", true);
-        await db.collection("members").updateOne(
-            { userId: interaction.user.id },
-            { $set: { "member.username": username, "member.displayname": displayname, "member.id": id, "member.pfp": pfp, "member.pronouns": pronouns, "member.proxytag1": proxytag1, "member.proxytag2": proxytag2 } }
+        const pronouns = interaction.options.getString("pronouns");
+        const proxytag1 = interaction.options.getString("proxytag1");
+        const proxytag2 = interaction.options.getString("proxytag2");
+
+        if (username !== null) updates.username = username;
+        if (displayname !== null) updates.displayname = displayname;
+        if (id !== null) updates.alterID = `${interaction.user.id}-${id}`;
+        if (pfp) updates.avatarUrl = pfp.url;
+        if (pronouns !== null) updates.pronouns = pronouns;
+        if (proxytag1 !== null) updates.proxytag1 = proxytag1;
+        if (proxytag2 !== null) updates.proxytag2 = proxytag2;
+
+        if (Object.keys(updates).length === 0) {
+            await interaction.editReply({ content: "Provide at least one member setting to update." });
+            return;
+        }
+
+        const result = await db.collection("members").updateOne(
+            { _id: member._id, systemID: system.systemID },
+            { $set: updates }
         );
+        if (result.matchedCount === 0) {
+            await interaction.editReply({ content: `Member "${memberName}" no longer exists in your system.` });
+            return;
+        }
+        invalidateProxyCache(interaction.user.id);
         await interaction.editReply({ content: `Member settings updated!` });
     }

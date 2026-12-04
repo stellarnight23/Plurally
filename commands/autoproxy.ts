@@ -1,5 +1,6 @@
 import { SlashCommandBuilder, type ChatInputCommandInteraction } from 'discord.js';
 import { connectToMongoDB } from '../events/mongodb';
+import { invalidateProxyCache } from '../events/proxy';
 
 
 
@@ -41,6 +42,7 @@ export const execute = async (interaction: ChatInputCommandInteraction) => {
             { systemID: system.systemID },
             { $set: { autoproxy: false } }
         );
+        invalidateProxyCache(interaction.user.id);
         await interaction.editReply({ content: 'Autoproxy has been disabled.' });
         return;
     }
@@ -56,7 +58,7 @@ export const execute = async (interaction: ChatInputCommandInteraction) => {
         return;
     }
 
-    const member = await membersCollection.findOne({ systemID: system.systemID, name: memberName });
+    const member = await membersCollection.findOne({ systemID: system.systemID, username: memberName });
     if (!member) {
         await interaction.editReply({ content: `No member found with the name: ${memberName}` });
         return;
@@ -66,5 +68,6 @@ export const execute = async (interaction: ChatInputCommandInteraction) => {
         { _id: member._id },
         { $set: { autoproxy: true } }
     );
+    invalidateProxyCache(interaction.user.id);
     await interaction.editReply({ content: `You are now autoproxying as: ${memberName}` });
 }

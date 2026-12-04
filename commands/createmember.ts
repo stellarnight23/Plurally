@@ -1,5 +1,6 @@
 import { SlashCommandBuilder, type ChatInputCommandInteraction } from 'discord.js';
 import { connectToMongoDB } from '../events/mongodb';
+import { invalidateProxyCache } from '../events/proxy';
 
 export const data = new SlashCommandBuilder()
     .setName('createmember')
@@ -38,6 +39,11 @@ export const data = new SlashCommandBuilder()
         option.setName('proxytag2')
             .setDescription('The proxy tag of the member to create. (suffix, e.g text{suffix})')
             .setRequired(false)
+    )
+    .addStringOption(option =>
+        option.setName('system')
+            .setDescription('The system to add the member to.')
+            .setRequired(false)
     );
 
 export const execute = async (interaction: ChatInputCommandInteraction) => {
@@ -70,6 +76,7 @@ export const execute = async (interaction: ChatInputCommandInteraction) => {
         proxytag1: proxytag1,
         proxytag2: proxytag2,
     });
+    invalidateProxyCache(interaction.user.id);
     await interaction.editReply({
         content: `Added a new member with the name: "${memberDisplayname}" to your system!`
     });

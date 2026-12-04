@@ -1,4 +1,5 @@
-import { Client, Events } from "discord.js";
+import { Client, Events, type Webhook } from "discord.js";
+import type { Db } from "mongodb";
 import { connectToMongoDB } from "./mongodb";
 
 type ProxyMember = {
@@ -10,6 +11,57 @@ type ProxyMember = {
     autoproxy?: boolean;
 };
 
+const PROXY_CACHE_TTL_MS = 30_000;
+const MAX_PROXY_CACHE_ENTRIES = 500;
+const MAX_PROXY_WEBHOOKS = 500;
+const proxyCache = new Map<string, { members: ProxyMember[]; expiresAt: number }>();
+const proxyLoads = new Map<string, Promise<ProxyMember[]>>();
+const PROXY_WEBHOOK_NAME = "Plurally Proxy";
+const proxyWebhooks = new Map<string, Promise<Webhook>>();
+
+export function invalidateProxyCache(userId: string) {
+    proxyCache.delete(userId);
+    proxyLoads.delete(userId);
+}
+
+async function getProxyMembers(db: Db, userId: string): Promise<ProxyMember[]> {
+    const cached = proxyCache.get(userId);
+    if (cached && cached.expiresAt > Date.now()) {
+        proxyCache.delete(userId);
+        proxyCache.set(userId, cached);
+        return cached.members;
+    }
+    proxyCache.delete(userId);
+
+    const existingLoad = proxyLoads.get(userId);
+    if (existingLoad) return existingLoad;
+
+    const pending = (async () => {
+        const system = await db.collection("systems")
+            .findOne<{ systemID: string }>({ userId });
+        if (!system) return [];
+
+        return db.collection("members")
+            .find<ProxyMember>({ systemID: system.systemID })
+            .toArray();
+    })();
+    proxyLoads.set(userId, pending);
+
+    try {
+        const members = await pending;
+        if (proxyLoads.get(userId) === pending) {
+            proxyCache.set(userId, { members, expiresAt: Date.now() + PROXY_CACHE_TTL_MS });
+            if (proxyCache.size > MAX_PROXY_CACHE_ENTRIES) {
+                const oldestUserId = proxyCache.keys().next().value;
+                if (oldestUserId) proxyCache.delete(oldestUserId);
+            }
+        }
+        return members;
+    } finally {
+        if (proxyLoads.get(userId) === pending) proxyLoads.delete(userId);
+    }
+}
+
 export async function setupProxyEvent(client: Client) {
     const mongoClient = await connectToMongoDB();
     if (!mongoClient) throw new Error("Failed to connect to MongoDB");
@@ -20,13 +72,7 @@ export async function setupProxyEvent(client: Client) {
         try {
             if (message.author.bot) return;
 
-            const system = await db.collection("systems")
-                .findOne<{ systemID: string }>({ userId: message.author.id });
-            if (!system) return;
-
-            const members = await db.collection("members")
-                .find<ProxyMember>({ systemID: system.systemID })
-                .toArray();
+            const members = await getProxyMembers(db, message.author.id);
             const taggedMember = members.find(member => {
                 const prefix = member.proxytag1 ?? "";
                 const suffix = member.proxytag2 ?? "";
@@ -49,17 +95,45 @@ export async function setupProxyEvent(client: Client) {
                 content = content.trim();
             }
             if (!content) return;
-            const webhook = await message.channel.createWebhook({
-                name: member.displayname,
-                avatar: member.avatarUrl
-            });
-            await webhook.send({
-                content,
-                username: member.displayname,
-                avatarURL: member.avatarUrl
-            });
+            const channel = message.channel;
+            let webhookPromise = proxyWebhooks.get(channel.id);
+            if (webhookPromise) {
+                proxyWebhooks.delete(channel.id);
+                proxyWebhooks.set(channel.id, webhookPromise);
+            } else {
+                webhookPromise = channel.fetchWebhooks()
+                    .then(async webhooks => {
+                        const existingWebhook = webhooks.find(webhook =>
+                            webhook.name === PROXY_WEBHOOK_NAME &&
+                            webhook.owner?.id === client.user?.id
+                        );
+                        if (existingWebhook?.token) return existingWebhook;
+                        if (existingWebhook) await existingWebhook.delete();
+                        return channel.createWebhook({ name: PROXY_WEBHOOK_NAME });
+                    })
+                    .catch(error => {
+                        proxyWebhooks.delete(channel.id);
+                        throw error;
+                    });
+                proxyWebhooks.set(channel.id, webhookPromise);
+                if (proxyWebhooks.size > MAX_PROXY_WEBHOOKS) {
+                    const oldestChannelId = proxyWebhooks.keys().next().value;
+                    if (oldestChannelId) proxyWebhooks.delete(oldestChannelId);
+                }
+            }
+
+            const webhook = await webhookPromise;
+            try {
+                await webhook.send({
+                    content,
+                    username: member.displayname,
+                    avatarURL: member.avatarUrl
+                });
+            } catch (error) {
+                proxyWebhooks.delete(channel.id);
+                throw error;
+            }
             await message.delete();
-            await webhook.delete();
         } catch (error) {
             console.error("Failed to proxy message:", error);
         }

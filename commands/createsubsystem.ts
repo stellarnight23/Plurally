@@ -25,7 +25,7 @@ export const execute = async (interaction: ChatInputCommandInteraction) => {
     const mongoClient = await connectToMongoDB();
     if (!mongoClient) throw new Error("Failed to connect to MongoDB");
 
-    const usersCollection = mongoClient.db("plurally").collection("systems");
+    const usersCollection = mongoClient.db("plurally").collection("subsystems");
     const user = await usersCollection.findOne({ userId: interaction.user.id });
 
     if (user?.system) {

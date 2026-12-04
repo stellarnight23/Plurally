@@ -30,7 +30,7 @@ export const execute = async (interaction: ChatInputCommandInteraction) => {
         .find({ systemID: system.systemID })
         .toArray();
     const memberList = members.length
-        ? members.map(member => `- ${member.name}`).join('\n')
+        ? members.map(member => `- ${member.username}`).join('\n')
         : 'No members yet.';
 
     await interaction.editReply({ content: `Your system is: ${system.system.name}\nMembers: \n${memberList}\nthis is a ${system.type}` });
