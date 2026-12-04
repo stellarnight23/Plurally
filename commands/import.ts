@@ -12,7 +12,12 @@ export const data = new SlashCommandBuilder()
             .setDescription("The bot to import the system from.")
             .setChoices(
                 { name: "Pluralbuddy", value: "pluralbuddy" },
-                { name: "Pluralkit", value: "pluralkit" }
+                { name: "Pluralkit", value: "pluralkit" },
+                {name: "Plurally", value: "plurally"},
+                {name: "OpenPlural", value: "openplural"},
+                {name: "PluralPort", value: "pluralport"},
+                {name: "tupperbox", value: "tupperbox"},
+
             )
             .setRequired(true)
     )
