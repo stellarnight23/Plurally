@@ -1,5 +1,6 @@
-import { Client, Events, type Webhook } from "discord.js";
+import { Client, Events, StickerFormatType, type Sticker, type Webhook } from "discord.js";
 import type { Collection, Db } from "mongodb";
+import { gif as renderLottieGif, parse as parseLottie } from "lottie.js";
 import { connectToMongoDB } from "./mongodb";
 
 type ProxyMember = {
@@ -30,15 +31,25 @@ type EmojiMirror = {
     animated: boolean;
 };
 
+type StickerAttachment = {
+    attachment: Buffer;
+    name: string;
+};
 
 const PROXY_CACHE_TTL_MS = 30_000;
 const MAX_PROXY_CACHE_ENTRIES = 500;
 const MAX_PROXY_WEBHOOKS = 500;
+const MAX_STICKER_SOURCE_BYTES = 512 * 1024;
+const MAX_STICKER_MESSAGE_BYTES = 8 * 1024 * 1024;
+const MAX_RENDERED_STICKER_BYTES = 8 * 1024 * 1024;
+const MAX_LOTTIE_DURATION_SECONDS = 5;
+const MAX_LOTTIE_FRAMES = 300;
 const proxyCache = new Map<string, { members: ProxyMember[]; expiresAt: number }>();
 const proxyLoads = new Map<string, Promise<ProxyMember[]>>();
 const PROXY_WEBHOOK_NAME = "Plurally Proxy";
 const proxyWebhooks = new Map<string, Promise<Webhook>>();
 const emojiMirrorLoads = new Map<string, Promise<EmojiMirror>>();
+const stickerAttachmentLoads = new Map<string, Promise<StickerAttachment>>();
 
 const emojiMarkup = /<(?<animated>a?):(?<name>[A-Za-z0-9_]+):(?<id>\d+)>/g;
 
@@ -164,6 +175,87 @@ async function mirrorMessageEmojis(
     return replaceMirroredEmojis(content, mirrors);
 }
 
+async function createStickerAttachment(sticker: Sticker): Promise<StickerAttachment> {
+    const url = new URL(sticker.url);
+    if (
+        url.protocol !== "https:" ||
+        !["cdn.discordapp.com", "media.discordapp.net"].includes(url.hostname)
+    ) {
+        throw new Error(`Unexpected sticker URL host: ${url.hostname}`);
+    }
+
+    const response = await fetch(url, { redirect: "error" });
+    if (!response.ok) {
+        throw new Error(`Could not fetch sticker ${sticker.id}: ${response.status}`);
+    }
+
+    const contentLength = Number(response.headers.get("content-length"));
+    if (Number.isFinite(contentLength) && contentLength > MAX_STICKER_SOURCE_BYTES) {
+        throw new Error(`Sticker ${sticker.id} exceeds the source file size limit`);
+    }
+
+    const sourceBytes = Buffer.from(await response.arrayBuffer());
+    if (sourceBytes.byteLength > MAX_STICKER_SOURCE_BYTES) {
+        throw new Error(`Sticker ${sticker.id} exceeds the source file size limit`);
+    }
+
+    switch (sticker.format) {
+        case StickerFormatType.PNG:
+        case StickerFormatType.APNG:
+            return {
+                attachment: sourceBytes,
+                name: `sticker-${sticker.id}.png`
+            };
+        case StickerFormatType.GIF:
+            return {
+                attachment: sourceBytes,
+                name: `sticker-${sticker.id}.gif`
+            };
+        case StickerFormatType.Lottie: {
+            const animation = parseLottie(sourceBytes.toString("utf8"));
+            if (
+                animation.duration > MAX_LOTTIE_DURATION_SECONDS ||
+                animation.totalFrames > MAX_LOTTIE_FRAMES
+            ) {
+                throw new Error(`Lottie sticker ${sticker.id} exceeds render limits`);
+            }
+
+            const gifBytes = await renderLottieGif(animation, {
+                width: 320,
+                height: 320,
+                fps: 12,
+                loops: 0
+            });
+            const attachment = Buffer.from(gifBytes);
+            if (attachment.byteLength > MAX_RENDERED_STICKER_BYTES) {
+                throw new Error(`Rendered sticker ${sticker.id} exceeds the upload limit`);
+            }
+
+            return {
+                attachment,
+                name: `sticker-${sticker.id}.gif`
+            };
+        }
+        default:
+            throw new Error(`Unsupported sticker format for sticker ${sticker.id}`);
+    }
+}
+
+async function getStickerAttachment(sticker: Sticker): Promise<StickerAttachment> {
+    const existingLoad = stickerAttachmentLoads.get(sticker.id);
+    if (existingLoad) return existingLoad;
+
+    const pending = createStickerAttachment(sticker);
+    stickerAttachmentLoads.set(sticker.id, pending);
+    try {
+        return await pending;
+    } finally {
+        if (stickerAttachmentLoads.get(sticker.id) === pending) {
+            stickerAttachmentLoads.delete(sticker.id);
+        }
+    }
+}
+
 export function invalidateProxyCache(userId: string) {
     proxyCache.delete(userId);
     proxyLoads.delete(userId);
@@ -251,7 +343,17 @@ export async function setupProxyEvent(client: Client) {
                 }
                 content = content.trim();
             }
-            if (!content) return;
+            const stickers = [...message.stickers.values()];
+            if (!content && stickers.length === 0) return;
+
+            const stickerFiles = await Promise.all(stickers.map(getStickerAttachment));
+            const stickerFileSize = stickerFiles.reduce(
+                (total, file) => total + file.attachment.byteLength,
+                0
+            );
+            if (stickerFileSize > MAX_STICKER_MESSAGE_BYTES) {
+                throw new Error("Combined sticker files exceed the proxy upload limit");
+            }
             const rewrittenContent = await mirrorMessageEmojis(
                 content,
                 client,
@@ -288,9 +390,10 @@ export async function setupProxyEvent(client: Client) {
             const webhook = await webhookPromise;
             try {
                 await webhook.send({
-                    content: rewrittenContent,
+                    content: rewrittenContent || undefined,
                     username: member.displayname,
-                    avatarURL: member.avatarUrl
+                    avatarURL: member.avatarUrl,
+                    files: stickerFiles
                 });
             } catch (error) {
                 proxyWebhooks.delete(channel.id);
