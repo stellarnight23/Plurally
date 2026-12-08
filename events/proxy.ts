@@ -213,16 +213,22 @@ async function createStickerAttachment(sticker: Sticker): Promise<StickerAttachm
             };
         case StickerFormatType.Lottie: {
             const animation = parseLottie(sourceBytes.toString("utf8"));
+            const width = Math.round(animation.width);
+            const height = Math.round(animation.height);
             if (
                 animation.duration > MAX_LOTTIE_DURATION_SECONDS ||
-                animation.totalFrames > MAX_LOTTIE_FRAMES
+                animation.totalFrames > MAX_LOTTIE_FRAMES ||
+                width <= 0 ||
+                height <= 0 ||
+                width > 320 ||
+                height > 320
             ) {
                 throw new Error(`Lottie sticker ${sticker.id} exceeds render limits`);
             }
 
             const gifBytes = await renderLottieGif(animation, {
-                width: 320,
-                height: 320,
+                width,
+                height,
                 fps: 12,
                 loops: 0
             });
