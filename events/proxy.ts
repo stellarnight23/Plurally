@@ -11,6 +11,18 @@ type ProxyMember = {
     autoproxy?: boolean;
 };
 
+ type SourceEmoji = {
+    id: string;
+    name: string;
+    animated: boolean;
+};
+
+type EmojiMirror = {
+    appEmojiId: string;
+    appEmojiName: string;
+    animated: boolean;
+};
+
 const PROXY_CACHE_TTL_MS = 30_000;
 const MAX_PROXY_CACHE_ENTRIES = 500;
 const MAX_PROXY_WEBHOOKS = 500;
@@ -18,6 +30,54 @@ const proxyCache = new Map<string, { members: ProxyMember[]; expiresAt: number }
 const proxyLoads = new Map<string, Promise<ProxyMember[]>>();
 const PROXY_WEBHOOK_NAME = "Plurally Proxy";
 const proxyWebhooks = new Map<string, Promise<Webhook>>();
+
+const emojiMarkup = /<(?<animated>a?):(?<name>[A-Za-z0-9_]+):(?<id>\d+)>/g;
+
+function replaceMirroredEmojis(
+    content: string,
+    mirrors: Map<string, EmojiMirror>
+) {
+    return content.replace(emojiMarkup, (original, _animated, _name, sourceId) => {
+        const mirror = mirrors.get(sourceId);
+        if (!mirror) return original;
+
+        const animationMarker = mirror.animated ? "a" : "";
+        return `<${animationMarker}:${mirror.appEmojiName}:${mirror.appEmojiId}>`;
+    });
+}
+
+async function createEmojiMirror(client: Client, source: SourceEmoji) {
+    if (!/^\d+$/.test(source.id)) {
+        throw new Error("Invalid source emoji ID");
+    }
+
+    const extension = source.animated ? "gif" : "png";
+    const response = await fetch(
+        `https://cdn.discordapp.com/emojis/${source.id}.${extension}?size=128`
+    );
+
+    if (!response.ok) {
+        throw new Error(`Could not fetch source emoji: ${response.status}`);
+    }
+
+    const image = Buffer.from(await response.arrayBuffer());
+    if (image.byteLength > 256 * 1024) {
+        throw new Error("Emoji image exceeds Discord's 256 KiB upload limit");
+    }
+
+    const application = await client.application?.fetch();
+    if (!application) {
+        throw new Error("Failed to fetch application info");
+    }
+
+    return application.emojis.create({
+        name: `mirror_${source.id.slice(-12)}`,
+        attachment: image
+    });
+    
+}
+
+
 
 export function invalidateProxyCache(userId: string) {
     proxyCache.delete(userId);
@@ -65,6 +125,18 @@ async function getProxyMembers(db: Db, userId: string): Promise<ProxyMember[]> {
 export async function setupProxyEvent(client: Client) {
     const mongoClient = await connectToMongoDB();
     if (!mongoClient) throw new Error("Failed to connect to MongoDB");
+    const mirrorCollection = mongoClient.db("plurally").collection("mirrors");
+
+    const savedMirrors = await mirrorCollection.find({}).toArray();
+    const emojiMirrors = new Map<string, EmojiMirror>();
+
+for (const mirror of savedMirrors) {
+    emojiMirrors.set(mirror.sourceEmojiId, {
+        appEmojiId: mirror.appEmojiId,
+        appEmojiName: mirror.appEmojiName,
+        animated: mirror.animated
+    });
+}
 
     const db = mongoClient.db("plurally");
 
@@ -123,9 +195,10 @@ export async function setupProxyEvent(client: Client) {
             }
 
             const webhook = await webhookPromise;
+            const rewrittenContent = replaceMirroredEmojis(content, emojiMirrors);
             try {
                 await webhook.send({
-                    content,
+                    content: rewrittenContent,
                     username: member.displayname,
                     avatarURL: member.avatarUrl
                 });

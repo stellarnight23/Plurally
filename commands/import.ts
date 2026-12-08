@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { SlashCommandBuilder, type ChatInputCommandInteraction } from "discord.js";
 import { connectToMongoDB } from "../events/mongodb";
 import { invalidateProxyCache } from "../events/proxy";
-import { possibleConverters } from "../importing/converters/index.ts";
+import { possibleConverters } from "../importing/converters/index";
 
 export const data = new SlashCommandBuilder()
     .setName("import")
@@ -16,7 +16,7 @@ export const data = new SlashCommandBuilder()
                 {name: "Plurally", value: "plurally"},
                 {name: "OpenPlural", value: "openplural"},
                 {name: "PluralPort", value: "pluralport"},
-                {name: "tupperbox", value: "tupperbox"},
+                {name: "Tupperbox", value: "tupperbox"},
 
             )
             .setRequired(true)
@@ -76,7 +76,14 @@ export const execute = async (interaction: ChatInputCommandInteraction) => {
         });
     }
 
-    const memberOperations = importedData.alters.map(alter => ({
+    const memberOperations = importedData.alters.map((alter: {
+        alterId: string;
+        username: string;
+        displayName?: string;
+        avatarUrl?: string;
+        pronouns?: string;
+        proxyTags: { prefix?: string; suffix?: string }[];
+    }) => ({
         updateOne: {
             filter: {
                 systemID,

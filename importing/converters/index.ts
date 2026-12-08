@@ -21,27 +21,28 @@ export { TupperBoxConverter };
 type ClassOf<V> = { new (): V };
 
 export type ConverterInput = {
-	import: unknown;
-	system: unknown;
-	alter: unknown;
-	tag: unknown;
-};
+    import: unknown, 
+    system: unknown, 
+    alter: unknown,
+    tag: unknown
+}
 
 export default interface Converter<V extends ConverterInput> {
-	to(system: V["system"]): PSystem | null;
-	toImport(data: V["import"]): z.infer<typeof ImportNotation>;
-	toAlter(alter: V["alter"]): PAlter;
-	toTag(tag: V["tag"]): PTag;
+    to(system: V["system"]): PSystem | null;
+    toImport(system: PSystem): V["system"] | null;
+    toAlter(alter: V["alter"]): PAlter | null;
+    toTag(tag: V["tag"]): PTag | null;
 
-	from(system: PSystem): V["system"];
+    from(system: PSystem): V["system"];
 	fromImport(data: z.infer<typeof ImportNotation>): V["import"];
 	fromAlter(data: PAlter): V["alter"];
 	fromTag(data: PTag): V["tag"];
 }
+
 export const possibleConverters: Record<
 	string,
 	{
-		converter: ClassOf<Converter<ConverterInput>>;
+		converter: ClassOf<any>;
 		name: string;
 		description: string;
 		parserZod: z.ZodObject | z.ZodIntersection,

@@ -1,14 +1,14 @@
 import { MongoClient } from 'mongodb';
 import dotenv from 'dotenv';
 dotenv.config({ path: "token.env" });
+const mongoDb = new MongoClient(process.env.MONGO as string);
 const db_password = process.env.DB_PASSWORD;
 if (!db_password) throw new Error("DB_PASSWORD is missing");
-const client = new MongoClient(`mongodb+srv://SchoolLaptop:${encodeURIComponent(db_password)}@plurally.vuv0j5u.mongodb.net/`);
 let connectionPromise: Promise<MongoClient | undefined> | undefined;
 
 export function connectToMongoDB(): Promise<MongoClient | undefined> {
     if (!connectionPromise) {
-        connectionPromise = client.connect()
+        connectionPromise = mongoDb.connect()
             .then(connectedClient => {
                 console.log("You successfully connected to MongoDB!");
                 return connectedClient;
@@ -23,7 +23,7 @@ export function connectToMongoDB(): Promise<MongoClient | undefined> {
 }
 // Call this only when your application terminates
 export async function disconnectFromMongoDB() {
-    await client.close();
+    await mongoDb.close();
     connectionPromise = undefined;
 }
 

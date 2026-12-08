@@ -1,4 +1,4 @@
-import { z } from "zod";
+import z from "zod";
 import { PAlter } from "../pluralbuddy/alter";
 import { ImportNotation } from "../pluralbuddy/import-notation";
 import { PSystem } from "../pluralbuddy/system";
