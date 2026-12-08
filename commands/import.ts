@@ -82,6 +82,7 @@ export const execute = async (interaction: ChatInputCommandInteraction) => {
         displayName?: string;
         avatarUrl?: string;
         pronouns?: string;
+        bio?: string;
         proxyTags: { prefix?: string; suffix?: string }[];
     }) => ({
         updateOne: {

@@ -1,5 +1,5 @@
 import { Client, Events, type Webhook } from "discord.js";
-import type { Db } from "mongodb";
+import type { Collection, Db } from "mongodb";
 import { connectToMongoDB } from "./mongodb";
 
 type ProxyMember = {
@@ -11,9 +11,16 @@ type ProxyMember = {
     autoproxy?: boolean;
 };
 
- type SourceEmoji = {
+export type SourceEmoji = {
     id: string;
     name: string;
+    animated: boolean;
+};
+
+export type StoredEmojiMirror = {
+    sourceEmojiId: string;
+    appEmojiId: string;
+    appEmojiName: string;
     animated: boolean;
 };
 
@@ -23,6 +30,7 @@ type EmojiMirror = {
     animated: boolean;
 };
 
+
 const PROXY_CACHE_TTL_MS = 30_000;
 const MAX_PROXY_CACHE_ENTRIES = 500;
 const MAX_PROXY_WEBHOOKS = 500;
@@ -30,6 +38,7 @@ const proxyCache = new Map<string, { members: ProxyMember[]; expiresAt: number }
 const proxyLoads = new Map<string, Promise<ProxyMember[]>>();
 const PROXY_WEBHOOK_NAME = "Plurally Proxy";
 const proxyWebhooks = new Map<string, Promise<Webhook>>();
+const emojiMirrorLoads = new Map<string, Promise<EmojiMirror>>();
 
 const emojiMarkup = /<(?<animated>a?):(?<name>[A-Za-z0-9_]+):(?<id>\d+)>/g;
 
@@ -46,7 +55,7 @@ function replaceMirroredEmojis(
     });
 }
 
-async function createEmojiMirror(client: Client, source: SourceEmoji) {
+export async function createEmojiMirror(client: Client, source: SourceEmoji) {
     if (!/^\d+$/.test(source.id)) {
         throw new Error("Invalid source emoji ID");
     }
@@ -74,10 +83,86 @@ async function createEmojiMirror(client: Client, source: SourceEmoji) {
         name: `mirror_${source.id.slice(-12)}`,
         attachment: image
     });
-    
 }
 
+async function getOrCreateEmojiMirror(
+    client: Client,
+    source: SourceEmoji,
+    mirrorCollection: Collection<StoredEmojiMirror>,
+    mirrors: Map<string, EmojiMirror>
+): Promise<EmojiMirror> {
+    const cached = mirrors.get(source.id);
+    if (cached) return cached;
 
+    const existingLoad = emojiMirrorLoads.get(source.id);
+    if (existingLoad) return existingLoad;
+
+    const pending = (async () => {
+        const stored = await mirrorCollection.findOne<StoredEmojiMirror>({
+            sourceEmojiId: source.id
+        });
+        if (stored) {
+            const mirror = {
+                appEmojiId: stored.appEmojiId,
+                appEmojiName: stored.appEmojiName,
+                animated: stored.animated
+            };
+            mirrors.set(source.id, mirror);
+            return mirror;
+        }
+
+        const created = await createEmojiMirror(client, source);
+        const record: StoredEmojiMirror = {
+            sourceEmojiId: source.id,
+            appEmojiId: created.id,
+            appEmojiName: created.name,
+            animated: created.animated
+        };
+        await mirrorCollection.insertOne(record);
+
+        const mirror = {
+            appEmojiId: record.appEmojiId,
+            appEmojiName: record.appEmojiName,
+            animated: record.animated
+        };
+        mirrors.set(source.id, mirror);
+        return mirror;
+    })();
+
+    emojiMirrorLoads.set(source.id, pending);
+    try {
+        return await pending;
+    } finally {
+        if (emojiMirrorLoads.get(source.id) === pending) {
+            emojiMirrorLoads.delete(source.id);
+        }
+    }
+}
+
+async function mirrorMessageEmojis(
+    content: string,
+    client: Client,
+    mirrorCollection: Collection<StoredEmojiMirror>,
+    mirrors: Map<string, EmojiMirror>
+): Promise<string> {
+    const sources = new Map<string, SourceEmoji>();
+    for (const match of content.matchAll(emojiMarkup)) {
+        const [, animatedMarker, name, id] = match;
+        if (!sources.has(id)) {
+            sources.set(id, {
+                id,
+                name,
+                animated: animatedMarker === "a"
+            });
+        }
+    }
+
+    for (const source of sources.values()) {
+        await getOrCreateEmojiMirror(client, source, mirrorCollection, mirrors);
+    }
+
+    return replaceMirroredEmojis(content, mirrors);
+}
 
 export function invalidateProxyCache(userId: string) {
     proxyCache.delete(userId);
@@ -125,20 +210,20 @@ async function getProxyMembers(db: Db, userId: string): Promise<ProxyMember[]> {
 export async function setupProxyEvent(client: Client) {
     const mongoClient = await connectToMongoDB();
     if (!mongoClient) throw new Error("Failed to connect to MongoDB");
-    const mirrorCollection = mongoClient.db("plurally").collection("mirrors");
+    const db = mongoClient.db("plurally");
+    const mirrorCollection = db.collection<StoredEmojiMirror>("emojiMirrors");
+    await mirrorCollection.createIndex({ sourceEmojiId: 1 }, { unique: true });
 
     const savedMirrors = await mirrorCollection.find({}).toArray();
     const emojiMirrors = new Map<string, EmojiMirror>();
 
-for (const mirror of savedMirrors) {
-    emojiMirrors.set(mirror.sourceEmojiId, {
-        appEmojiId: mirror.appEmojiId,
-        appEmojiName: mirror.appEmojiName,
-        animated: mirror.animated
-    });
-}
-
-    const db = mongoClient.db("plurally");
+    for (const mirror of savedMirrors) {
+        emojiMirrors.set(mirror.sourceEmojiId, {
+            appEmojiId: mirror.appEmojiId,
+            appEmojiName: mirror.appEmojiName,
+            animated: mirror.animated
+        });
+    }
 
     client.on(Events.MessageCreate, async (message) => {
         try {
@@ -167,6 +252,12 @@ for (const mirror of savedMirrors) {
                 content = content.trim();
             }
             if (!content) return;
+            const rewrittenContent = await mirrorMessageEmojis(
+                content,
+                client,
+                mirrorCollection,
+                emojiMirrors
+            );
             const channel = message.channel;
             let webhookPromise = proxyWebhooks.get(channel.id);
             if (webhookPromise) {
@@ -195,7 +286,6 @@ for (const mirror of savedMirrors) {
             }
 
             const webhook = await webhookPromise;
-            const rewrittenContent = replaceMirroredEmojis(content, emojiMirrors);
             try {
                 await webhook.send({
                     content: rewrittenContent,
